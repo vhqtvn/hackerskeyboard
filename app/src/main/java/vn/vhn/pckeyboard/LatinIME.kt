@@ -216,6 +216,7 @@ class LatinIME : InputMethodService(), ComposeSequencing,
         mKeyboardSwitcher = KeyboardSwitcher.instance
         mKeyboardSwitcher.setLanguageSwitcher(mLanguageSwitcher)
         vn.vhn.pckeyboard.device.DeviceIntegration.attachIme(this)
+        OtpCodes.onChanged = { updateOtpStrip() }
         mSystemLocale = conf.locale.toString()
         mLanguageSwitcher!!.setSystemLocale(conf.locale)
         var inputLanguage = mLanguageSwitcher!!.getInputLanguage()
@@ -519,6 +520,8 @@ class LatinIME : InputMethodService(), ComposeSequencing,
 
     override fun onDestroy() {
         vn.vhn.pckeyboard.device.DeviceIntegration.detachIme(this)
+        OtpCodes.onChanged = null
+        otpHandler.removeCallbacks(otpExpire)
         if (surfaceDuoPaneManager != null) {
             surfaceDuoPaneManager!!.disconnect()
             surfaceDuoPaneManager = null
@@ -883,6 +886,8 @@ class LatinIME : InputMethodService(), ComposeSequencing,
         // selection changes -- which would drop a Shift held down for Shift+arrow between
         // one repeat and the next, and the selection would flicker as it went.
         if (!restarting) resetModifiers()
+        // The container may have been rebuilt, and a code may have come in meanwhile.
+        updateOtpStrip()
         inputView.closing()
         loadSettings()
         updateShiftKeyState(attribute)
@@ -965,6 +970,65 @@ class LatinIME : InputMethodService(), ComposeSequencing,
         applyVnForApp(attribute?.packageName)
         updateVnSuspended(attribute)
         vn.vhn.pckeyboard.device.DeviceIntegration.onEditorFocus(true)
+    }
+
+    // --- one-time code strip -----------------------------------------------------------
+    private var mOtpStrip: OtpStripView? = null
+    private val otpHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val otpExpire = Runnable { updateOtpStrip() }
+
+    private fun otpStrip(): OtpStripView = mOtpStrip ?: OtpStripView(this).also { strip ->
+        strip.onUse = { code ->
+            vnFinishWord()
+            currentInputConnection?.commitText(code, 1)
+            OtpCodes.clear()
+        }
+        strip.onDismiss = { OtpCodes.clear() }
+        mOtpStrip = strip
+    }
+
+    /**
+     * Shows the strip above the keys while a code is waiting, and takes it away otherwise.
+     * Never over the lock screen: a code there is exactly what the lock is meant to keep
+     * from a passer-by.
+     *
+     * The strip lives in the keyboard's own container, pushing the keys down by its
+     * height, rather than in the framework's candidates area: on the Fold (One UI) that
+     * area took the space but never drew.
+     */
+    private fun updateOtpStrip() {
+        otpHandler.removeCallbacks(otpExpire)
+        val code = OtpCodes.current
+        val container = mKeyboardSwitcher.rootView
+        val keys = mKeyboardSwitcher.inputView
+        val show = code != null && container != null && keys != null &&
+            currentInputEditorInfo != null &&
+            !vn.vhn.pckeyboard.device.DeviceIntegration.suppressMainScreenKeyboard &&
+            !ClipboardHistory.locked(this)
+        val strip = if (show) otpStrip() else mOtpStrip
+        if (strip != null && strip.parent !== container) {
+            (strip.parent as? android.view.ViewGroup)?.removeView(strip)
+            if (show) container!!.addView(strip, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP))
+        }
+        if (keys != null) {
+            val lp = keys.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+            if (lp != null) {
+                val top = if (show) strip!!.let {
+                    it.measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    it.measuredHeight
+                } else 0
+                if (lp.topMargin != top) { lp.topMargin = top; keys.layoutParams = lp }
+            }
+        }
+        strip?.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            strip!!.bind(code!!)
+            OtpCodes.remaining?.let { otpHandler.postDelayed(otpExpire, it + 50) }
+        }
     }
 
     override fun onComputeInsets(outInsets: Insets) {
@@ -2436,7 +2500,8 @@ class LatinIME : InputMethodService(), ComposeSequencing,
         } else {
             lp.width = android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             lp.height = keys.height
-            lp.leftMargin = 0; lp.topMargin = 0
+            // Over the keys, not the container's top: a code strip may sit above them.
+            lp.leftMargin = 0; lp.topMargin = keys.top
             keys.visibility = View.INVISIBLE
         }
         panel.layoutParams = lp

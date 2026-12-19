@@ -483,6 +483,10 @@
     <string name="clipboard_empty">Clipboard history is empty</string>
     <string name="clipboard_clear">Clear history</string>
     <string name="clipboard_locked">Unlock to see clipboard history</string>
+    <!-- One-time code strip above the keys: the code, then the app it came from. -->
+    <string name="otp_chip">%1$s  ·  %2$s</string>
+    <string name="otp_access_on">One-time code autofill: on (notification access granted)</string>
+    <string name="otp_access_off">Enable one-time code autofill (grant notification access)</string>
 
     <!-- Vietnamese (Unikey) input -->
     <string name="vn_enabled">Vietnamese on</string>
