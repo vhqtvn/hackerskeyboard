@@ -1443,7 +1443,10 @@ class LatinIME : InputMethodService(), ComposeSequencing,
                 // Toggles what this app is doing now, not the general default: with an
                 // app remembered as off while the default is on, flipping the default
                 // would have come out as "off" again and the key would look dead.
-                setVnEnabled(!mVnEnabledNow)
+                // Under the IME bypass the key is unlit even when this app has it on, so
+                // a tap is always meant as "turn it on": flipping would answer "off" and
+                // only a second tap would say what is holding it back.
+                setVnEnabled(mNoIME || !mVnEnabledNow)
             }
             LatinKeyboardView.KEYCODE_CLIPBOARD -> {
                 handleFNModifierKeysUp(false)
